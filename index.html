@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D CSS Tennis Game - Hybrid Controls</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #1a252f;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+        }
+
+        /* 3D空間の全体コンテナ */
+        #viewport {
+            perspective: 800px; /* 奥行き感の強さ */
+            position: relative;
+            width: 800px;
+            height: 500px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* 3Dで傾けるコート */
+        #court {
+            position: relative;
+            width: 600px;
+            height: 700px;
+            background-color: #247547;
+            border: 6px solid #ffffff;
+            transform: rotateX(65deg) translateY(-80px); /* プレイヤー視点の傾き */
+            transform-style: preserve-3d;
+            box-shadow: 0 30px 50px rgba(0,0,0,0.6);
+        }
+
+        /* コートのライン */
+        .line { position: absolute; background-color: #ffffff; }
+        .net {
+            top: 50%;
+            left: 0;
+            width: 100%;
+            height: 6px;
+            transform: translateY(-50%);
+            background-color: rgba(255, 255, 255, 0.8);
+            box-shadow: 0 0 10px rgba(255,255,255,0.3);
+        }
+        .center-line { top: 0; bottom: 0; left: 50%; width: 4px; transform: translateX(-50%); }
+        
+        /* 影（リアリティの向上） */
+        .shadow {
+            position: absolute;
+            background-color: rgba(0, 0, 0, 0.3);
+            border-radius: 50%;
+            filter: blur(4px);
+            transform: translateZ(0);
+        }
+        #ball-shadow { width: 30px; height: 15px; }
+
+        /* ゲームオブジェクト共通 */
+        .game-obj {
+            position: absolute;
+            transform-style: preserve-3d;
+            will-change: transform;
+        }
+
+        /* 3Dボール */
+        #ball {
+            width: 24px;
+            height: 24px;
+            background: radial-gradient(circle at 30% 30%, #fff, #ccff00, #88aa00);
+            border-radius: 50%;
+            box-shadow: inset -3px -3px 6px rgba(0,0,0,0.4), 0 10px 20px rgba(0,0,0,0.3);
+        }
+
+        /* ラケット */
+        .racket {
+            width: 100px;
+            height: 15px;
+            border-radius: 6px;
+            box-shadow: 0 10px 15px rgba(0,0,0,0.4);
+        }
+        #player-racket {
+            background: linear-gradient(to bottom, #ff4757, #ff6b81);
+            border: 2px solid #fff;
+        }
+        #ai-racket {
+            background: linear-gradient(to bottom, #1e90ff, #70a1ff);
+            border: 2px solid #fff;
+        }
+
+        /* UI情報 */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 0;
+            width: 100%;
+            display: flex;
+            justify-content: space-around;
+            color: #fff;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+        }
+        .score-box { background: rgba(0,0,0,0.5); padding: 8px 20px; border-radius: 20px; }
+        
+        #controls-guide {
+            position: absolute;
+            bottom: 20px;
+            color: rgba(255,255,255,0.7);
+            font-size: 16px;
+            background: rgba(0,0,0,0.6);
+            padding: 10px 20px;
+            border-radius: 10px;
+            pointer-events: none;
+        }
+
+        #message {
+            position: absolute;
+            color: #ff3838;
+            font-size: 48px;
+            font-weight: bold;
+            display: none;
+            text-shadow: 0 4px 10px rgba(0,0,0,0.9);
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+<div id="ui-layer">
+    <div class="score-box" id="player-score">YOU: 0</div>
+    <div class="score-box" id="ai-score">AI: 0</div>
+</div>
+
+<div id="viewport">
+    <div id="court">
+        <!-- ライン -->
+        <div class="line net"></div>
+        <div class="line center-line"></div>
+        
+        <!-- 影 -->
+        <div id="ball-shadow" class="shadow"></div>
+
+        <!-- 動体オブジェクト -->
+        <div id="ai-racket" class="game-obj racket"></div>
+        <div id="ball" class="game-obj"></div>
+        <div id="player-racket" class="game-obj racket"></div>
+    </div>
+    <div id="message">GAME OVER</div>
+</div>
+
+<script>
+    const court = document.getElementById('court');
+    const ball = document.getElementById('ball');
+    const ballShadow = document.getElementById('ball-shadow');
+    const playerRacket = document.getElementById('player-racket');
+    const aiRacket = document.getElementById('ai-racket');
+    const playerScoreEl = document.getElementById('player-score');
+    const aiScoreEl = document.getElementById('ai-score');
+    const messageEl = document.getElementById('message');
+
+    // 内部的な3D座標 (X: 0~600, Y: 0~700 奥が0、手前が700)
+    let ballX = 300;
+    let ballY = 350;
+    let ballZ = 0; // 高さ要素
+    
+    let ballSpeedX = 4;
+    let ballSpeedY = -7; // 最初は奥（AI側）へ飛ぶ
+    let ballSpeedZ = 8;
+    const gravity = 0.3; // 重力
+
+    let playerX = 250;
+    const playerY = 650; // 手前に固定
+    let aiX = 250;
+    const aiY = 40;     // 奥に固定
+
+    let playerScore = 0;
+    let aiScore = 0;
+    let isPlaying = true;
+
+    // キーボードの入力状態
+    const keys = { ArrowLeft: false, ArrowRight: false };
+
+    // マウス操作のリスナー
+    court.addEventListener('mousemove', (e) => {
+        if (!isPlaying) return;
+        const rect = court.getBoundingClientRect();
+        const mouseX = ((e.clientX - rect.left) / rect.width) * court.clientWidth;
+        
+        playerX = mouseX - 50; 
+        limitPlayerBounds();
+    });
+
+    // キーボード操作のリスナー
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'ArrowLeft') keys.ArrowLeft = true;
+        if (e.code === 'ArrowRight') keys.ArrowRight = true;
+    });
+
+    window.addEventListener('keyup', (e) => {
+        if (e.code === 'ArrowLeft') keys.ArrowLeft = false;
+        if (e.code === 'ArrowRight') keys.ArrowRight = false;
+    });
+
+    function limitPlayerBounds() {
+        if (playerX < 0) playerX = 0;
+        if (playerX > court.clientWidth - 100) playerX = court.clientWidth - 100;
+    }
+
+    // 各オブジェクトの初期縦位置設定
+    playerRacket.style.top = playerY + 'px';
+    aiRacket.style.top = aiY + 'px';
+
+    function gameLoop() {
+        if (!isPlaying) return;
+
+        // --- キーボードによる移動処理 ---
+        const racketSpeed = 8;
+        if (keys.ArrowLeft) {
+            playerX -= racketSpeed;
+            limitPlayerBounds();
+        }
+        if (keys.ArrowRight) {
+            playerX += racketSpeed;
+            limitPlayerBounds();
+        }
+        playerRacket.style.left = playerX + 'px';
+
+        // --- ボールの物理演算 ---
+        ballX += ballSpeedX;
+        ballY += ballSpeedY;
+        
+        // 簡易的な放物線（擬似3Dの高さ表現）
+        ballSpeedZ -= gravity;
+        ballZ += ballSpeedZ;
+        if (ballZ < 0) {
+            ballZ = 0;
+            ballSpeedZ = -ballSpeedZ * 0.75; // バウンド
+        }
+
+        // 左右の壁でバウンド
+        if (ballX <= 0 || ballX >= court.clientWidth - 24) {
+            ballSpeedX = -ballSpeedX;
+        }
+
+        // --- AI（奥側 Y=40）の自動打ち返し判定 ---
+        if (ballSpeedY < 0 && ballY <= aiY + 15 && ballY >= aiY - 10) {
+            if (ballX + 24 >= aiX && ballX <= aiX + 100) {
+                ballSpeedY = -ballSpeedY;
+                ballSpeedZ = 6; // 打ち返す高さ
+                // 当たった位置で左右の角度を変化
+                const hitPos = (ballX + 12) - (aiX + 50);
+                ballSpeedX = hitPos * 0.15;
+            }
+        }
+
+        // --- プレイヤー（手前側 Y=650）の自動打ち返し判定 ---
+        if (ballSpeedY > 0 && ballY >= playerY - 15 && ballY <= playerY + 15) {
+            if (ballX + 24 >= playerX && ballX <= playerX + 100) {
+                ballSpeedY = -ballSpeedY;
+                ballSpeedZ = 8; // 打ち返す高さ
+                const hitPos = (ballX + 12) - (playerX + 50);
+                ballSpeedX = hitPos * 0.15;
+            }
+        }
+
+        // --- 得点判定 ---
+        if (ballY < 0) {
+            playerScore++;
+            updateScore();
+            resetBall(1); // プレイヤーのサーブ
+        } else if (ballY > court.clientHeight) {
+            aiScore++;
+            updateScore();
+            resetBall(-1); // AIのサーブ
+        }
+
+        // AIの追従移動
+        const aiCenter = aiX + 50;
+        if (aiCenter < ballX + 12) aiX += 3.5;
+        else if (aiCenter > ballX + 12) aiX -= 3.5;
+        
+        if (aiX < 0) aiX = 0;
+        if (aiX > court.clientWidth - 100) aiX = court.clientWidth - 100;
+        aiRacket.style.left = aiX + 'px';
+
+        // --- 画面への描画反映 ---
+        const perspectiveScale = 0.5 + (ballY / court.clientHeight) * 0.7;
+        ball.style.transform = `translate3d(${ballX}px, ${ballY}px, 0) translateY(${-ballZ}px) scale(${perspectiveScale})`;
+        
+        // 影の描画
+        ballShadow.style.transform = `translate3d(${ballX}px, ${ballY}px, 0) scale(${perspectiveScale})`;
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    function resetBall(direction) {
+        ballX = 300;
+        ballY = direction > 0 ? 550 : 150;
+        ballZ = 50;
+        ballSpeedX = (Math.random() - 0.5) * 4;
+        ballSpeedY = direction > 0 ? -6 : 6;
+        ballSpeedZ = 5;
+    }
+
+    function updateScore() {
+        playerScoreEl.textContent = `YOU: ${playerScore}`;
+        aiScoreEl.textContent = `AI: ${aiScore}`;
+
+        if (playerScore >= 5 || aiScore >= 5) {
+            isPlaying = false;
+            messageEl.style.display = 'block';
+            messageEl.textContent = playerScore >= 5 ? "YOU WIN!" : "AI WIN!";
+        }
+    }
+
+    requestAnimationFrame(gameLoop);
+</script>
+
+</body>
+</html>
+
